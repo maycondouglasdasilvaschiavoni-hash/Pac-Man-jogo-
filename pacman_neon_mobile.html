@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#070b18">
+<title>Pac-Man Neon</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(circle at top,#17234a,#070b18 65%);color:#fff;font-family:Arial,sans-serif;display:flex;justify-content:center;align-items:center;padding:16px}
+.app{width:min(100%,520px);text-align:center}.logo{font-size:clamp(28px,8vw,44px);font-weight:900;letter-spacing:3px;color:#ffe34d;text-shadow:0 0 14px #ffb300;margin:8px 0}
+.sub{color:#9fb3d9;margin-bottom:14px;font-size:13px;letter-spacing:2px}
+.panel{background:#0c1430;border:1px solid #263d78;border-radius:18px;padding:12px;box-shadow:0 0 30px #071b4e}
+.hud{display:flex;justify-content:space-between;gap:8px;margin-bottom:10px;font-weight:bold;color:#d9e6ff}.hud span{background:#111f43;padding:9px 12px;border-radius:10px;flex:1;font-size:14px}
+canvas{display:block;width:100%;height:auto;background:#030711;border:2px solid #2349a0;border-radius:10px;touch-action:none}
+.actions{display:flex;gap:9px;margin-top:12px}.actions button,.pad button{border:1px solid #3e65bd;background:linear-gradient(180deg,#1d3675,#101d43);color:white;border-radius:12px;font-weight:bold;padding:12px;cursor:pointer}.actions button{flex:1}.actions button:active,.pad button:active{transform:scale(.96);background:#3156a8}
+#message{min-height:22px;color:#ffe66a;font-weight:bold;margin:10px 0 2px;font-size:14px}
+.pad{width:190px;margin:12px auto 0;display:grid;grid-template-columns:repeat(3,1fr);gap:6px}.pad button{height:48px;font-size:20px;touch-action:none}.pad .empty{visibility:hidden}
+.hint{color:#8ea3ce;font-size:12px;margin:12px 0 2px}
+@media(min-width:700px){.pad{display:none}}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="logo">PAC-MAN</div><div class="sub">NEON ARCADE • EDIÇÃO MOBILE</div>
+  <div class="panel">
+    <div class="hud"><span>PONTOS: <b id="score">0</b></span><span>VIDAS: <b id="lives">3</b></span><span>FASE: <b id="level">1</b></span></div>
+    <canvas id="game" width="420" height="462" aria-label="Jogo Pac-Man"></canvas>
+    <div id="message">Toque em JOGAR para começar!</div>
+    <div class="actions"><button id="start">▶ JOGAR</button><button id="pause">Ⅱ PAUSAR</button><button id="restart">↻ REINICIAR</button></div>
+    <div class="pad">
+      <span class="empty"></span><button data-dir="up">▲</button><span class="empty"></span>
+      <button data-dir="left">◀</button><button data-dir="down">▼</button><button data-dir="right">▶</button>
+    </div>
+    <div class="hint">Use as setas ou WASD no computador. No celular, use os botões.</div>
+  </div>
+</div>
+<script>
+(()=>{
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const scoreEl=document.getElementById('score'),livesEl=document.getElementById('lives'),levelEl=document.getElementById('level'),msg=document.getElementById('message');
+const tile=30,cols=14,rows=15;
+const base=[
+"##############",
+"#............#",
+"#.##.####.##.#",
+"#............#",
+"#.##.#..#.##.#",
+"#....#..#....#",
+"####.#..#.####",
+"#....#..#....#",
+"#.##.#..#.##.#",
+"#............#",
+"#.##.####.##.#",
+"#............#",
+"#.##.####.##.#",
+"#............#",
+"##############"
+];
+let map,player,ghosts,score=0,lives=3,level=1,running=false,paused=false,loop=null,last=0,moveTimer=0;
+const dirs={up:{x:0,y:-1},down:{x:0,y:1},left:{x:-1,y:0},right:{x:1,y:0}};
+function resetLevel(){
+ map=base.map(r=>r.split(''));
+ player={x:1,y:1,dir:'right',want:'right'};
+ ghosts=[{x:12,y:1,color:'#ff4b67',dir:'left'},{x:12,y:13,color:'#45d9ff',dir:'up'},{x:1,y:13,color:'#ff9af2',dir:'right'}];
+ // clear spawn areas
+ [[1,1],[12,1],[12,13],[1,13]].forEach(([x,y])=>map[y][x]=' ');
+}
+function wall(x,y){return y<0||y>=rows||x<0||x>=cols||map[y][x]==='#'}
+function draw(){
+ ctx.clearRect(0,0,canvas.width,canvas.height);
+ for(let y=0;y<rows;y++)for(let x=0;x<cols;x++){
+  const px=x*tile,py=y*tile;
+  if(map[y][x]==='#'){ctx.fillStyle='#142c70';ctx.fillRect(px+1,py+1,tile-2,tile-2);ctx.strokeStyle='#3978ff';ctx.lineWidth=1.5;ctx.strokeRect(px+3,py+3,tile-6,tile-6)}
+  else if(map[y][x]==='.'){ctx.fillStyle='#ffe9a6';ctx.beginPath();ctx.arc(px+15,py+15,3,0,Math.PI*2);ctx.fill()}
+ }
+ // player
+ ctx.fillStyle='#ffdf35';ctx.shadowColor='#ffca28';ctx.shadowBlur=12;ctx.beginPath();
+ const angle={right:0,left:Math.PI,up:-Math.PI/2,down:Math.PI/2}[player.dir]||0;
+ ctx.moveTo(player.x*tile+15,player.y*tile+15);ctx.arc(player.x*tile+15,player.y*tile+15,12,angle+.35,angle+Math.PI*2-.35);ctx.closePath();ctx.fill();ctx.shadowBlur=0;
+ ghosts.forEach(g=>{ctx.fillStyle=g.color;ctx.shadowColor=g.color;ctx.shadowBlur=9;ctx.beginPath();ctx.arc(g.x*tile+15,g.y*tile+14,11,Math.PI,0);ctx.lineTo(g.x*tile+26,g.y*tile+25);ctx.lineTo(g.x*tile+20,g.y*tile+21);ctx.lineTo(g.x*tile+15,g.y*tile+25);ctx.lineTo(g.x*tile+10,g.y*tile+21);ctx.lineTo(g.x*tile+4,g.y*tile+25);ctx.closePath();ctx.fill();ctx.shadowBlur=0;ctx.fillStyle='white';ctx.beginPath();ctx.arc(g.x*tile+11,g.y*tile+13,3,0,7);ctx.arc(g.x*tile+19,g.y*tile+13,3,0,7);ctx.fill();ctx.fillStyle='#14234b';ctx.beginPath();ctx.arc(g.x*tile+12,g.y*tile+13,1.5,0,7);ctx.arc(g.x*tile+20,g.y*tile+13,1.5,0,7);ctx.fill()});
+}
+function hud(){scoreEl.textContent=score;livesEl.textContent=lives;levelEl.textContent=level}
+function move(entity,dir){const d=dirs[dir];if(!d)return false;let nx=entity.x+d.x,ny=entity.y+d.y;if(wall(nx,ny))return false;entity.x=nx;entity.y=ny;if(entity===player)entity.dir=dir;return true}
+function remaining(){return map.flat().filter(v=>v==='.').length}
+function loseLife(){lives--;hud();if(lives<=0){running=false;msg.textContent='FIM DE JOGO! Toque em REINICIAR.';return}player.x=1;player.y=1;ghosts[0].x=12;ghosts[0].y=1;ghosts[1].x=12;ghosts[1].y=13;ghosts[2].x=1;ghosts[2].y=13;msg.textContent='Cuidado com os fantasmas!'}
+function step(){
+ if(!running||paused)return;
+ if(!move(player,player.want))move(player,player.dir);
+ if(map[player.y][player.x]==='.'){map[player.y][player.x]=' ';score+=10;hud()}
+ ghosts.forEach((g,i)=>{
+  let opts=Object.keys(dirs).filter(d=>{let v=dirs[d];return !wall(g.x+v.x,g.y+v.y)});
+  if(!opts.length)return;
+  // Mostly chase, with a little randomness
+  opts.sort((a,b)=>{let da=dirs[a],db=dirs[b];let sa=Math.abs(g.x+da.x-player.x)+Math.abs(g.y+da.y-player.y),sb=Math.abs(g.x+db.x-player.x)+Math.abs(g.y+db.y-player.y);return sa-sb});
+  let chosen=Math.random()<.72?opts[0]:opts[Math.floor(Math.random()*opts.length)];
+  move(g,chosen);
+ });
+ if(ghosts.some(g=>g.x===player.x&&g.y===player.y)){loseLife();draw();return}
+ if(remaining()===0){level++;resetLevel();hud();msg.textContent='FASE '+level+'! Continue!'}
+ draw();
+}
+function start(){if(!running){if(lives<=0){score=0;lives=3;level=1;resetLevel();hud()}running=true;paused=false;msg.textContent='Boa sorte!';last=performance.now();if(loop)cancelAnimationFrame(loop);animate()}}
+function animate(t){if(!running)return;loop=requestAnimationFrame(animate);if(paused)return;if(!last)last=t;if(t-last>145){step();last=t}}
+function restart(){score=0;lives=3;level=1;resetLevel();hud();running=false;paused=false;draw();msg.textContent='Pronto! Toque em JOGAR.';if(loop)cancelAnimationFrame(loop)}
+function setDir(d){player.want=d;if(!running)start()}
+document.getElementById('start').addEventListener('click',start);
+document.getElementById('pause').addEventListener('click',()=>{if(!running)return;paused=!paused;msg.textContent=paused?'JOGO PAUSADO':'Continue!';if(!paused){last=performance.now()}});
+document.getElementById('restart').addEventListener('click',restart);
+document.addEventListener('keydown',e=>{const k=e.key.toLowerCase(),m={arrowup:'up',w:'up',arrowdown:'down',s:'down',arrowleft:'left',a:'left',arrowright:'right',d:'right'};if(m[k]){e.preventDefault();setDir(m[k])}if(k===' '){e.preventDefault();if(running){paused=!paused;msg.textContent=paused?'JOGO PAUSADO':'Continue!'}}});
+document.querySelectorAll('[data-dir]').forEach(b=>{const d=b.dataset.dir;b.addEventListener('pointerdown',e=>{e.preventDefault();setDir(d)})});
+resetLevel();hud();draw();
+})();
+</script>
+</body>
+</html>
